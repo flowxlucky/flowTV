@@ -36,7 +36,14 @@ export interface BangumiCalendarData {
 }
 
 export async function GetBangumiCalendarData(): Promise<BangumiCalendarData[]> {
-  const response = await fetch('/api/proxy/bangumi?path=calendar');
-  const data = await response.json();
-  return data;
+  try {
+    const response = await fetch('/api/proxy/bangumi?path=calendar');
+    if (!response.ok) {
+      return [];
+    }
+    const data = await response.json();
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
 }

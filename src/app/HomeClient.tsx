@@ -260,7 +260,9 @@ function HomeClient({ initialConfig }: {
     return cached;
   }, [homeData?.hotShortDramas, state.hotShortDramas]);
 
-  const bangumiCalendarData = homeData?.bangumiCalendar || [];
+  const bangumiCalendarData = Array.isArray(homeData?.bangumiCalendar)
+    ? homeData.bangumiCalendar
+    : [];
 
   // 🚀 计算 loading 状态：数据获取中且没有任何数据时显示 loading
   // 使用 isFetching 而不是 isLoading，确保即使有缓存也会在重新获取时显示 loading
