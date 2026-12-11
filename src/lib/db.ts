@@ -43,6 +43,23 @@ function createStorage(): IStorage {
 // 单例存储实例
 let storageInstance: IStorage | null = null;
 
+// 配置/用户变更监听器：由 config.ts 注册，避免 db.ts 与 config.ts 循环依赖
+const configInvalidationListeners = new Set<() => void>();
+
+export function onConfigInvalidated(listener: () => void): void {
+  configInvalidationListeners.add(listener);
+}
+
+function notifyConfigInvalidated(): void {
+  configInvalidationListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
 function getStorage(): IStorage {
   if (!storageInstance) {
     storageInstance = createStorage();
@@ -253,6 +270,7 @@ export class DbManager {
   async registerUser(userName: string, password: string): Promise<void> {
     incrementDbQuery();
     await this.storage.registerUser(userName, password);
+    notifyConfigInvalidated();
   }
 
   async verifyUser(userName: string, password: string): Promise<boolean> {
@@ -274,6 +292,7 @@ export class DbManager {
   async deleteUser(userName: string): Promise<void> {
     incrementDbQuery();
     await this.storage.deleteUser(userName);
+    notifyConfigInvalidated();
   }
 
   // ---------- 用户相关（新版本 V2，支持 OIDC） ----------
@@ -288,6 +307,7 @@ export class DbManager {
     incrementDbQuery();
     if (typeof (this.storage as any).createUserV2 === 'function') {
       await (this.storage as any).createUserV2(userName, password, role, tags, oidcSub, enabledApis);
+      notifyConfigInvalidated();
     }
   }
 
@@ -369,6 +389,7 @@ export class DbManager {
     incrementDbQuery();
     if (typeof (this.storage as any).setAdminConfig === 'function') {
       await (this.storage as any).setAdminConfig(config);
+      notifyConfigInvalidated();
     }
   }
 
