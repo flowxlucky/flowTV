@@ -7,6 +7,45 @@ export const runtime = 'nodejs';
 // https agent with rejectUnauthorized: false for expired-cert image CDNs
 const insecureHttpsAgent = new https.Agent({ rejectUnauthorized: false });
 
+const IMAGE_FETCH_TIMEOUT_MS = 6000;
+const CIRCUIT_FAILURE_THRESHOLD = 3;
+const CIRCUIT_OPEN_MS = 3 * 60 * 1000;
+const MAX_TRACKED_HOSTS = 500;
+
+interface HostCircuitState {
+  failures: number;
+  openUntil: number;
+}
+const failedHostMap = new Map<string, HostCircuitState>();
+
+function isHostCircuitOpen(host: string): boolean {
+  const state = failedHostMap.get(host);
+  if (!state) return false;
+  if (state.openUntil > Date.now()) return true;
+  if (state.openUntil > 0) {
+    // 熔断到期，重置状态进入半开探测
+    failedHostMap.delete(host);
+  }
+  return false;
+}
+
+function recordHostSuccess(host: string): void {
+  failedHostMap.delete(host);
+}
+
+function recordHostFailure(host: string): void {
+  if (!failedHostMap.has(host) && failedHostMap.size >= MAX_TRACKED_HOSTS) {
+    const oldestKey = failedHostMap.keys().next().value;
+    if (oldestKey) failedHostMap.delete(oldestKey);
+  }
+  const prev = failedHostMap.get(host) || { failures: 0, openUntil: 0 };
+  const failures = prev.failures + 1;
+  failedHostMap.set(host, {
+    failures,
+    openUntil: failures >= CIRCUIT_FAILURE_THRESHOLD ? Date.now() + CIRCUIT_OPEN_MS : 0,
+  });
+}
+
 async function fetchWithInsecureHttps(imageUrl: string, fetchHeaders: HeadersInit): Promise<Response> {
   return new Promise((resolve, reject) => {
     const urlObj = new URL(imageUrl);
@@ -15,6 +54,7 @@ async function fetchWithInsecureHttps(imageUrl: string, fetchHeaders: HeadersIni
       path: urlObj.pathname + urlObj.search,
       method: 'GET',
       agent: insecureHttpsAgent,
+      timeout: IMAGE_FETCH_TIMEOUT_MS,
       headers: fetchHeaders as Record<string, string>,
     };
     const req = https.request(options, (res) => {
@@ -27,6 +67,11 @@ async function fetchWithInsecureHttps(imageUrl: string, fetchHeaders: HeadersIni
           headers: res.headers as Record<string, string>,
         }));
       });
+    });
+    req.on('timeout', () => {
+      const timeoutErr = new Error('Image fetch timeout (6s)');
+      timeoutErr.name = 'TimeoutError';
+      req.destroy(timeoutErr);
     });
     req.on('error', reject);
     req.end();
@@ -43,20 +88,24 @@ export async function GET(request: Request) {
   }
 
   // URL 格式验证
+  let imageUrlObj: URL;
   try {
-    new URL(imageUrl);
+    imageUrlObj = new URL(imageUrl);
   } catch {
     return NextResponse.json({ error: 'Invalid URL format' }, { status: 400 });
   }
 
-  // 创建 AbortController 用于超时控制
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000); // 15秒超时
+  const host = imageUrlObj.host;
+  if (isHostCircuitOpen(host)) {
+    return NextResponse.json(
+      { error: 'Image host temporarily unavailable' },
+      { status: 504, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
 
   try {
     // 动态设置 Referer 和 Origin（根据图片源域名）
-    const imageUrlObj = new URL(imageUrl);
-    const sourceOrigin = `${imageUrlObj.protocol}//${imageUrlObj.host}`;
+    const sourceOrigin = `${imageUrlObj.protocol}//${host}`;
 
     // 构建请求头
     const fetchHeaders: HeadersInit = {
@@ -72,7 +121,7 @@ export async function GET(request: Request) {
     let imageResponse: Response;
     try {
       imageResponse = await fetch(imageUrl, {
-        signal: controller.signal,
+        signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS),
         headers: fetchHeaders,
       });
     } catch (fetchError: any) {
@@ -84,7 +133,8 @@ export async function GET(request: Request) {
       }
     }
 
-    clearTimeout(timeoutId);
+    // 收到上游HTTP响应即说明主机可达，清除熔断计数
+    recordHostSuccess(host);
 
     if (!imageResponse.ok) {
       const errorResponse = NextResponse.json(
@@ -137,19 +187,19 @@ export async function GET(request: Request) {
       headers,
     });
   } catch (error: any) {
-    clearTimeout(timeoutId);
+    recordHostFailure(host);
 
     // 错误类型判断
-    if (error.name === 'AbortError') {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
       return NextResponse.json(
-        { error: 'Image fetch timeout (15s)' },
+        { error: 'Image fetch timeout (6s)' },
         { status: 504 }
       );
     }
 
-    console.error('[Image Proxy] Error fetching image:', error.message);
+    console.error('[Image Proxy] Error fetching image:', error?.message);
     return NextResponse.json(
-      { error: 'Error fetching image', details: error.message },
+      { error: 'Error fetching image', details: error?.message },
       { status: 500 }
     );
   }

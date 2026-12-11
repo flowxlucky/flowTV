@@ -45,6 +45,7 @@ export async function GET(request: NextRequest) {
     const searchUrl = `${alternativeApiUrl}/api/v1/drama/d?dramaName=${encodeURIComponent(name)}`;
 
     const searchResponse = await fetch(searchUrl, {
+      signal: AbortSignal.timeout(8000),
       headers: {
         'User-Agent': DEFAULT_USER_AGENT,
         'Accept': 'application/json',
@@ -55,6 +56,7 @@ export async function GET(request: NextRequest) {
       // 精确搜索失败，尝试模糊搜索
       const fuzzySearchUrl = `${alternativeApiUrl}/api/v1/drama/dl?dramaName=${encodeURIComponent(name)}`;
       const fuzzyResponse = await fetch(fuzzySearchUrl, {
+        signal: AbortSignal.timeout(8000),
         headers: {
           'User-Agent': DEFAULT_USER_AGENT,
           'Accept': 'application/json',

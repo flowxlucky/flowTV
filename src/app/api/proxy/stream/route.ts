@@ -55,6 +55,7 @@ export async function GET(request: Request) {
   const ua = liveSource.ua || 'AptvPlayer/1.4.10';
   const decodedUrl = decodeURIComponent(url);
 
+  let connectTimer: ReturnType<typeof setTimeout> | null = null;
   try {
     const targetUrl = new URL(decodedUrl);
     const requestHeaders = new Headers();
@@ -71,11 +72,23 @@ export async function GET(request: Request) {
       requestHeaders.set('Range', range);
     }
 
+    // 仅对建连阶段设10秒超时，拿到响应流后立即清除，避免误杀长视频播放
+    const connectController = new AbortController();
+    connectTimer = setTimeout(() => connectController.abort(), 10000);
+    request.signal?.addEventListener('abort', () => connectController.abort(), {
+      once: true,
+    });
+
     const response = await fetch(decodedUrl, {
       cache: 'no-cache',
       redirect: 'follow',
       headers: requestHeaders,
+      signal: connectController.signal,
     });
+    if (connectTimer) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
 
     if (!response.ok && response.status !== 206) {
       return NextResponse.json(
@@ -110,10 +123,15 @@ export async function GET(request: Request) {
       status: response.status,
       headers,
     });
-  } catch {
+  } catch (error: any) {
+    if (connectTimer) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
+    const isTimeout = error?.name === 'AbortError' || error?.name === 'TimeoutError';
     return NextResponse.json(
-      { error: 'Failed to fetch stream' },
-      { status: 500 },
+      { error: isTimeout ? 'Stream connect timeout' : 'Failed to fetch stream' },
+      { status: isTimeout ? 504 : 500 },
     );
   }
 }

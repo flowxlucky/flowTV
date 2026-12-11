@@ -23,6 +23,7 @@ export async function GET(request: NextRequest) {
     const apiUrl = `https://api.bgm.tv/${path}`;
 
     const response = await fetch(apiUrl, {
+      signal: AbortSignal.timeout(5000),
       headers: {
         'User-Agent': 'LunaTV/1.0 (https://github.com/yourusername/LunaTV)',
         'Accept': 'application/json',
@@ -34,6 +35,14 @@ export async function GET(request: NextRequest) {
     });
 
     if (!response.ok) {
+      if (path === 'calendar') {
+        return NextResponse.json([], {
+          status: 200,
+          headers: {
+            'Cache-Control': 'public, max-age=60, s-maxage=60',
+          },
+        });
+      }
       return NextResponse.json(
         { error: `Bangumi API returned ${response.status}` },
         { status: response.status }
@@ -50,9 +59,20 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     console.error('Bangumi API proxy error:', error);
+    if (path === 'calendar') {
+      return NextResponse.json([], {
+        status: 200,
+        headers: {
+          'Cache-Control': 'public, max-age=60, s-maxage=60',
+        },
+      });
+    }
+    const isTimeout =
+      error instanceof Error &&
+      (error.name === 'TimeoutError' || error.name === 'AbortError');
     return NextResponse.json(
-      { error: 'Failed to fetch from Bangumi API' },
-      { status: 500 }
+      { error: isTimeout ? 'Bangumi API timeout' : 'Failed to fetch from Bangumi API' },
+      { status: isTimeout ? 504 : 500 }
     );
   }
 }
