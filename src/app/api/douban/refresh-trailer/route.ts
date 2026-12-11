@@ -7,11 +7,11 @@ import { recordRequest } from '@/lib/performance-monitor';
  * 不使用任何缓存，直接调用豆瓣移动端API获取最新URL
  */
 
-// 带重试的获取函数
+// 获取预告片 URL（5秒快速超时，不重试，避免长时间占满连接）
 async function fetchTrailerWithRetry(id: string, retryCount = 0): Promise<string | null> {
-  const MAX_RETRIES = 2;
-  const TIMEOUT = 20000; // 20秒超时
-  const RETRY_DELAY = 2000; // 2秒后重试
+  const MAX_RETRIES = 0;
+  const TIMEOUT = 5000; // 5秒超时
+  const RETRY_DELAY = 2000;
 
   const startTime = Date.now();
 
@@ -21,12 +21,8 @@ async function fetchTrailerWithRetry(id: string, retryCount = 0): Promise<string
 
     console.log(`[refresh-trailer] 开始请求影片 ${id}${retryCount > 0 ? ` (重试 ${retryCount}/${MAX_RETRIES})` : ''}`);
 
-    // 创建 AbortController 用于超时控制
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), TIMEOUT);
-
     let response = await fetch(mobileApiUrl, {
-      signal: controller.signal,
+      signal: AbortSignal.timeout(TIMEOUT),
       headers: {
         'User-Agent': DEFAULT_USER_AGENT,
         'Referer': 'https://movie.douban.com/explore',
@@ -41,18 +37,13 @@ async function fetchTrailerWithRetry(id: string, retryCount = 0): Promise<string
       redirect: 'manual', // 手动处理重定向
     });
 
-    clearTimeout(timeoutId);
-
     // 如果是 3xx 重定向，说明可能是电视剧，尝试 tv 端点
     if (response.status >= 300 && response.status < 400) {
       console.log(`[refresh-trailer] 检测到重定向，尝试 TV 端点`);
       mobileApiUrl = `https://m.douban.com/rexxar/api/v2/tv/${id}`;
 
-      const tvController = new AbortController();
-      const tvTimeoutId = setTimeout(() => tvController.abort(), TIMEOUT);
-
       response = await fetch(mobileApiUrl, {
-        signal: tvController.signal,
+        signal: AbortSignal.timeout(TIMEOUT),
         headers: {
           'User-Agent': DEFAULT_USER_AGENT,
           'Referer': 'https://movie.douban.com/explore',
@@ -65,8 +56,6 @@ async function fetchTrailerWithRetry(id: string, retryCount = 0): Promise<string
           'Sec-Fetch-Site': 'same-site',
         },
       });
-
-      clearTimeout(tvTimeoutId);
     }
 
     const fetchTime = Date.now() - startTime;
@@ -91,16 +80,17 @@ async function fetchTrailerWithRetry(id: string, retryCount = 0): Promise<string
   } catch (error) {
     const failTime = Date.now() - startTime;
 
-    // 超时或网络错误，尝试重试
-    if (error instanceof Error && (error.name === 'AbortError' || error.message.includes('fetch'))) {
-      console.error(`[refresh-trailer] 影片 ${id} 请求失败 (耗时: ${failTime}ms): ${error.name === 'AbortError' ? '超时' : error.message}`);
+    // 超时或网络错误
+    const isTimeoutError = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+    if (isTimeoutError || (error instanceof Error && error.message.includes('fetch'))) {
+      console.error(`[refresh-trailer] 影片 ${id} 请求失败 (耗时: ${failTime}ms): ${isTimeoutError ? '超时' : error.message}`);
 
       if (retryCount < MAX_RETRIES) {
         console.warn(`[refresh-trailer] ${RETRY_DELAY}ms后重试 (${retryCount + 1}/${MAX_RETRIES})...`);
         await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
         return fetchTrailerWithRetry(id, retryCount + 1);
       } else {
-        console.error(`[refresh-trailer] 影片 ${id} 重试次数已达上限，放弃请求`);
+        console.error(`[refresh-trailer] 影片 ${id} 放弃请求`);
       }
     } else {
       console.error(`[refresh-trailer] 影片 ${id} 发生错误 (耗时: ${failTime}ms):`, error);

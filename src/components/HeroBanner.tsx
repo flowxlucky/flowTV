@@ -56,6 +56,9 @@ function HeroBanner({
   // 替换 useState + localStorage 手动管理
   const { data: refreshedTrailerUrls = {} } = useRefreshedTrailerUrlsQuery();
   const refreshTrailerMutation = useRefreshTrailerUrlMutation();
+  const refreshTrailerMutateRef = useRef(refreshTrailerMutation.mutateAsync);
+  refreshTrailerMutateRef.current = refreshTrailerMutation.mutateAsync;
+  const failedTrailerIdsRef = useRef<Set<string>>(new Set());
   const clearTrailerMutation = useClearTrailerUrlMutation();
 
   // 重置越界的 currentIndex
@@ -96,9 +99,21 @@ function HeroBanner({
   // 🚀 TanStack Query - 刷新过期的trailer URL
   // 替换手动 useCallback + setState + localStorage
   const refreshTrailerUrl = useCallback(async (doubanId: number | string) => {
-    const result = await refreshTrailerMutation.mutateAsync({ doubanId });
-    return result;
-  }, [refreshTrailerMutation]);
+    const idKey = String(doubanId);
+    if (failedTrailerIdsRef.current.has(idKey)) {
+      return null;
+    }
+    try {
+      const result = await refreshTrailerMutateRef.current({ doubanId });
+      if (!result) {
+        failedTrailerIdsRef.current.add(idKey);
+      }
+      return result;
+    } catch (error) {
+      failedTrailerIdsRef.current.add(idKey);
+      throw error;
+    }
+  }, []);
 
   // 获取当前有效的trailer URL（优先使用刷新后的）
   const getEffectiveTrailerUrl = (item: BannerItem) => {
@@ -244,8 +259,13 @@ function HeroBanner({
         // 检查组件是否仍然挂载
         if (!isMountedRef.current) break;
 
-        // 如果有 douban_id 但没有 trailerUrl，尝试获取
-        if (item.douban_id && !item.trailerUrl && !refreshedTrailerUrls[item.douban_id]) {
+        // 如果有 douban_id 但没有 trailerUrl，尝试获取（失败过的不再重复请求）
+        if (
+          item.douban_id &&
+          !item.trailerUrl &&
+          !refreshedTrailerUrls[item.douban_id] &&
+          !failedTrailerIdsRef.current.has(String(item.douban_id))
+        ) {
           console.log('[HeroBanner] 检测到缺失的 trailer，尝试获取:', item.title);
           try {
             await refreshTrailerUrl(item.douban_id);

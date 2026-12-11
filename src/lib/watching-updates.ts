@@ -340,6 +340,40 @@ export async function checkWatchingUpdates(forceRefresh = false): Promise<void> 
   }
 }
 
+const SOURCES_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedAvailableSources: any[] | null = null;
+let cachedAvailableSourcesAt = 0;
+let inflightSourcesPromise: Promise<any[] | null> | null = null;
+
+async function getCachedAvailableSources(): Promise<any[] | null> {
+  const now = Date.now();
+  if (cachedAvailableSources && now - cachedAvailableSourcesAt < SOURCES_CACHE_TTL_MS) {
+    return cachedAvailableSources;
+  }
+  if (inflightSourcesPromise) {
+    return inflightSourcesPromise;
+  }
+  inflightSourcesPromise = (async () => {
+    try {
+      const res = await fetch('/api/sources');
+      if (!res.ok) return cachedAvailableSources;
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        cachedAvailableSources = data;
+        cachedAvailableSourcesAt = Date.now();
+        return data;
+      }
+      return cachedAvailableSources;
+    } catch (err) {
+      console.warn('获取可用数据源列表失败:', err);
+      return cachedAvailableSources;
+    } finally {
+      inflightSourcesPromise = null;
+    }
+  })();
+  return inflightSourcesPromise;
+}
+
 /**
  * 检查单个剧集的更新状态（调用真实API）
  */
@@ -347,27 +381,21 @@ async function checkSingleRecordUpdate(record: PlayRecord, videoId: string, stor
   try {
     let sourceKey = record.source_name;
 
-    // 先尝试获取可用数据源进行映射
-    try {
-      const sourcesResponse = await fetch('/api/sources');
-      if (sourcesResponse.ok) {
-        const sources = await sourcesResponse.json();
+    // 从缓存获取可用数据源进行映射，避免每条观看记录重复请求 /api/sources
+    const sources = await getCachedAvailableSources();
+    if (Array.isArray(sources)) {
+      const matchedSource = sources.find((source: any) =>
+        source.key === record.source_name ||
+        source.name === record.source_name
+      );
 
-        // 查找匹配的数据源
-        const matchedSource = sources.find((source: any) =>
-          source.key === record.source_name ||
-          source.name === record.source_name
-        );
-
-        if (matchedSource) {
-          sourceKey = matchedSource.key;
-          console.log(`映射数据源: ${record.source_name} -> ${sourceKey}`);
-        } else {
-          console.warn(`找不到数据源 ${record.source_name} 的映射，使用原始名称`);
-        }
+      if (matchedSource) {
+        sourceKey = matchedSource.key;
+        console.log(`映射数据源: ${record.source_name} -> ${sourceKey}`);
+      } else {
+        console.warn(`数据源 ${record.source_name} 已禁用或不存在，跳过追更检查`);
+        return { hasUpdate: false, hasContinueWatching: false, newEpisodes: 0, remainingEpisodes: 0, latestEpisodes: record.total_episodes };
       }
-    } catch (mappingError) {
-      console.warn('数据源映射失败，使用原始名称:', mappingError);
     }
 
     // 使用映射后的key调用API（API已默认不缓存，确保集数信息实时更新）
