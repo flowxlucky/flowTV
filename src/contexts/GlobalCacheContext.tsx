@@ -11,7 +11,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { flushSync } from 'react-dom';
 
 import {
   BangumiCalendarData,
@@ -97,11 +96,8 @@ export function GlobalCacheProvider({ children }: { children: ReactNode }) {
 
         try {
           const freshData = await fetchHomeDataFromAPI();
-          // 使用 flushSync 强制同步更新
-          flushSync(() => {
-            setHomeData(freshData);
-            setHomeLastFetch(Date.now());
-          });
+          setHomeData(freshData);
+          setHomeLastFetch(Date.now());
           console.log('[GlobalCache] 首页数据后台更新完成');
         } catch (error) {
           console.error('[GlobalCache] 后台更新首页数据失败:', error);
@@ -119,11 +115,8 @@ export function GlobalCacheProvider({ children }: { children: ReactNode }) {
 
       try {
         const freshData = await fetchHomeDataFromAPI();
-        // 使用 flushSync 强制同步更新，避免批处理延迟
-        flushSync(() => {
-          setHomeData(freshData);
-          setHomeLastFetch(Date.now());
-        });
+        setHomeData(freshData);
+        setHomeLastFetch(Date.now());
         console.log('[GlobalCache] 首页数据加载完成');
       } catch (error) {
         setHomeError(error instanceof Error ? error.message : '加载失败');
