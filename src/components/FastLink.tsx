@@ -36,11 +36,14 @@ interface FastLinkProps {
   rel?: string;
 }
 
+const MAX_PREFETCH_CACHE = 100;
+const prefetchedHrefs = new Set<string>();
+
 /**
  * FastLink - High-performance navigation component
  *
  * Supports three navigation modes:
- * 1. Default: SPA navigation with prefetch disabled
+ * 1. Default: SPA navigation with hover/focus prefetch
  * 2. forceRefresh: Hard browser navigation bypassing React
  * 3. useTransitionNav: Non-blocking navigation using React 18's startTransition
  */
@@ -56,6 +59,18 @@ export function FastLink({
   rel,
 }: FastLinkProps) {
   const router = useRouter();
+
+  const triggerPrefetch = () => {
+    if (forceRefresh || !href.startsWith('/') || prefetchedHrefs.has(href)) {
+      return;
+    }
+    if (prefetchedHrefs.size >= MAX_PREFETCH_CACHE) {
+      const oldest = prefetchedHrefs.values().next().value;
+      if (oldest) prefetchedHrefs.delete(oldest);
+    }
+    prefetchedHrefs.add(href);
+    router.prefetch(href);
+  };
 
   // Handle click events
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
@@ -101,6 +116,8 @@ export function FastLink({
     <Link
       href={href}
       onClick={handleClick}
+      onMouseEnter={triggerPrefetch}
+      onFocus={triggerPrefetch}
       className={className}
       prefetch={false}
       aria-label={ariaLabel}

@@ -116,6 +116,25 @@ export default function ModernNav({ showAIButton = false, onAIButtonClick }: Mod
     setActive(fullPath);
   }, [pathname, searchParams]);
 
+  // 浏览器空闲时预热高频顶部菜单路由，消除首次点击等待
+  useEffect(() => {
+    const routes = ['/search', '/douban?type=movie', '/douban?type=tv', '/shortdrama', '/source-browser'];
+    const runPrefetch = () => {
+      routes.forEach((route) => {
+        if (route !== pathname) {
+          router.prefetch(route);
+        }
+      });
+    };
+
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      const idleId = (window as any).requestIdleCallback(runPrefetch, { timeout: 2500 });
+      return () => (window as any).cancelIdleCallback(idleId);
+    }
+    const timer = setTimeout(runPrefetch, 1500);
+    return () => clearTimeout(timer);
+  }, [router, pathname]);
+
   const isActive = (href: string) => {
     const typeMatch = href.match(/type=([^&]+)/)?.[1];
     const decodedActive = decodeURIComponent(active);
@@ -152,7 +171,6 @@ export default function ModernNav({ showAIButton = false, onAIButtonClick }: Mod
                 <FastLink
                   key={item.label}
                   href={item.href}
-                  useTransitionNav
                   onClick={() => setActive(item.href)}
                   className='group relative flex items-center gap-2 px-3 lg:px-4 py-2 rounded-full transition-all duration-300 hover:bg-gray-100/50 dark:hover:bg-gray-800/50 whitespace-nowrap shrink-0'
                 >

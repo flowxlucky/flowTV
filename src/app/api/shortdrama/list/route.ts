@@ -10,6 +10,46 @@ export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 export const fetchCache = 'force-no-store';
 
+// 短剧分类列表 30 分钟有界缓存，避免每次切页重复拉取 ?ac=list
+const CATEGORY_CACHE_TTL_MS = 30 * 60 * 1000;
+const MAX_CATEGORY_CACHE_SIZE = 200;
+const sourceCategoriesCache = new Map<string, { categories: any[]; expiresAt: number }>();
+
+async function getSourceCategories(api: string): Promise<any[]> {
+  const now = Date.now();
+  const cached = sourceCategoriesCache.get(api);
+  if (cached && cached.expiresAt > now) {
+    return cached.categories;
+  }
+
+  const listUrl = `${api}?ac=list`;
+  const listResponse = await fetch(listUrl, {
+    headers: {
+      'User-Agent': DEFAULT_USER_AGENT,
+      'Accept': 'application/json',
+    },
+    signal: AbortSignal.timeout(5000),
+  });
+
+  if (!listResponse.ok) {
+    throw new Error(`HTTP error! status: ${listResponse.status}`);
+  }
+
+  const listData = await listResponse.json();
+  const categories = Array.isArray(listData.class) ? listData.class : [];
+
+  if (!sourceCategoriesCache.has(api) && sourceCategoriesCache.size >= MAX_CATEGORY_CACHE_SIZE) {
+    const oldest = sourceCategoriesCache.keys().next().value;
+    if (oldest) sourceCategoriesCache.delete(oldest);
+  }
+  sourceCategoriesCache.set(api, {
+    categories,
+    expiresAt: now + CATEGORY_CACHE_TTL_MS,
+  });
+
+  return categories;
+}
+
 // 从单个短剧源获取数据（通过分类名称查找）
 async function fetchListFromSource(
   api: string,
@@ -19,23 +59,8 @@ async function fetchListFromSource(
   picDomain?: string
 ) {
   try {
-    // Step 1: 获取分类列表，找到"短剧"分类的ID
-    const listUrl = `${api}?ac=list`;
-
-    const listResponse = await fetch(listUrl, {
-      headers: {
-        'User-Agent': DEFAULT_USER_AGENT,
-        'Accept': 'application/json',
-      },
-      signal: AbortSignal.timeout(10000),
-    });
-
-    if (!listResponse.ok) {
-      throw new Error(`HTTP error! status: ${listResponse.status}`);
-    }
-
-    const listData = await listResponse.json();
-    const categories = listData.class || [];
+    // Step 1: 从缓存或接口获取分类列表，找到"短剧"分类的ID
+    const categories = await getSourceCategories(api);
 
     // 优先按选中的短剧子分类名称匹配，否则查找包含"短剧"的分类
     let shortDramaCategory = null;
@@ -62,7 +87,7 @@ async function fetchListFromSource(
         'User-Agent': DEFAULT_USER_AGENT,
         'Accept': 'application/json',
       },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(5000),
     });
 
     if (!response.ok) {
